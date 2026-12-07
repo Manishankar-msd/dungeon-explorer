@@ -7,7 +7,7 @@ import os
 import cv2
 import numpy as np
 
-from game import move_player, start_game
+from game import TILES, move_player, start_game
 
 TILE_PATH = os.path.split(__file__)[0] + "/tiles"
 
@@ -85,22 +85,36 @@ def is_player_moving(moves):
     return any(m.tile == "player" for m in moves)
 
 
-def draw(game, images, moves):
+def draw_level(frame, level, images):
+    """US-06/07/09: draw every tile of the map with the picture of its tile type."""
+    for y, row in enumerate(level.rows):
+        for x, symbol in enumerate(row):
+            draw_tile(frame=frame, x=x, y=y, image=images[TILES[symbol].image])
+
+
+def render(game, images, moves):
+    """Build one complete picture of the game (without showing it)."""
     # initialize screen
     frame = np.zeros((SCREEN_SIZE_Y, SCREEN_SIZE_X, 3), np.uint8)
+
+    # draw the dungeon first, so everything else appears on top of it
+    draw_level(frame, game.level, images)
 
     # draw player
     while game.moves:
         moves.append(game.moves.pop())
     if not is_player_moving(moves):
-        draw_tile(frame=frame, x=game.x, y=game.y, image=images["player"])
+        draw_tile(frame=frame, x=game.player.pos.x, y=game.player.pos.y, image=images["player"])
 
     # draw everything that moves
     for m in moves:
         draw_move(frame=frame, move=m, images=images)
+    return frame
 
+
+def draw(game, images, moves):
     # display complete image
-    cv2.imshow(GAME_TITLE, frame)
+    cv2.imshow(GAME_TITLE, render(game, images, moves))
 
 
 def handle_keyboard(game):
@@ -124,6 +138,8 @@ def main():
             move_player(game, queued_move)
 
     cv2.destroyAllWindows()
+    if game.status == "finished":
+        print("You found the stairs and escaped the dungeon!")
 
 
 if __name__ == "__main__":

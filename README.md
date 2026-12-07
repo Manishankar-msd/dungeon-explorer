@@ -27,7 +27,7 @@ Git hooks (prek) run ruff on commit and ty + pytest on push: `uv run prek instal
 - **Graphics:** Dungeon Crawl 32×32 tiles, released under **CC0** (public domain) by the Crawl Stone Soup
   artists. Licence and artist credits are in `tiles/LICENSE.txt` and `tiles/ART_LICENSE.txt`.
   Source: https://opengameart.org/content/dungeon-crawl-32x32-tiles
-- **Game idea and prototype:** based on the Dungeon Explorer project by https://www.academis.eu/dungeon_explorer
+- **Starting point:** the first versions of `main.py` and `game.py` were provided as course material.
 
 ## License
 

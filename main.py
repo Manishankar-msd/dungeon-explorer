@@ -1,13 +1,14 @@
 """
-graphics engine for 2D games
+graphics engine for 2D games: draws the game with OpenCV and reads the keyboard
 """
 
 import os
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from game import TILES, move_player, start_game
+from game import DIRECTIONS, TILES, Position, move_player, start_game
 
 TILE_PATH = os.path.split(__file__)[0] + "/tiles"
 
@@ -27,6 +28,8 @@ MOVES = {
 #
 SCREEN_SIZE_X, SCREEN_SIZE_Y = 640, 640
 TILE_SIZE = 64
+SLIDE_SPEED = 4  # pixels per frame while a tile slides (US-10)
+FRAME_MS = 15  # wait per frame -> about 60 frames per second
 
 
 def read_image(filename: str) -> np.ndarray:
@@ -57,6 +60,36 @@ def draw_tile(frame, x, y, image, xbase=0, ybase=0):
     frame[ypos : ypos + TILE_SIZE, xpos : xpos + TILE_SIZE] = image
 
 
+@dataclass
+class Move:
+    """A picture sliding from one tile to the next. Only the graphics know about this."""
+
+    tile: str
+    from_x: int
+    from_y: int
+    speed_x: int
+    speed_y: int
+    progress: int = 0
+
+
+class GraphicsEngine:
+    """Receives "something moves" from the game and animates it (observer pattern)."""
+
+    def __init__(self):
+        self.moves: list[Move] = []
+
+    def create_move(self, tile: str, start: Position, direction: str) -> None:
+        dx, dy = DIRECTIONS[direction]
+        self.moves.append(Move(tile, start.x, start.y, dx * SLIDE_SPEED, dy * SLIDE_SPEED))
+
+    def is_moving(self, tile: str) -> bool:
+        return any(m.tile == tile for m in self.moves)
+
+    def clean_moves(self) -> None:
+        """Forget moves that have slid a full tile."""
+        self.moves = [m for m in self.moves if m.progress * max(abs(m.speed_x), abs(m.speed_y)) < TILE_SIZE]
+
+
 def draw_move(frame, move, images):
     draw_tile(
         frame,
@@ -69,22 +102,6 @@ def draw_move(frame, move, images):
     move.progress += 1
 
 
-def clean_moves(game, moves):
-    result = []
-    for m in moves:
-        if m.progress * max(abs(m.speed_x), abs(m.speed_y)) < TILE_SIZE:
-            result.append(m)
-        else:
-            m.complete = True
-            if m.finished is not None:
-                m.finished(game)
-    return result
-
-
-def is_player_moving(moves):
-    return any(m.tile == "player" for m in moves)
-
-
 def draw_level(frame, level, images):
     """US-06/07/09: draw every tile of the map with the picture of its tile type."""
     for y, row in enumerate(level.rows):
@@ -92,54 +109,53 @@ def draw_level(frame, level, images):
             draw_tile(frame=frame, x=x, y=y, image=images[TILES[symbol].image])
 
 
-def render(game, images, moves):
+def render(game, images):
     """Build one complete picture of the game (without showing it)."""
+    engine = game.graphics
     # initialize screen
     frame = np.zeros((SCREEN_SIZE_Y, SCREEN_SIZE_X, 3), np.uint8)
 
     # draw the dungeon first, so everything else appears on top of it
     draw_level(frame, game.level, images)
 
-    # draw player
-    while game.moves:
-        moves.append(game.moves.pop())
-    if not is_player_moving(moves):
+    # draw the player where it stands, unless it is sliding right now
+    if not engine.is_moving("player"):
         draw_tile(frame=frame, x=game.player.pos.x, y=game.player.pos.y, image=images["player"])
 
     # draw everything that moves
-    for m in moves:
+    for m in engine.moves:
         draw_move(frame=frame, move=m, images=images)
     return frame
 
 
-def draw(game, images, moves):
-    # display complete image
-    cv2.imshow(GAME_TITLE, render(game, images, moves))
-
-
 def handle_keyboard(game):
     """keys are mapped to move commands"""
-    key = chr(cv2.waitKey(1) & 0xFF)
+    key = chr(cv2.waitKey(FRAME_MS) & 0xFF)
     if key == "q":
         game.status = "exited"
     return MOVES.get(key)
 
 
+MESSAGES = {
+    "finished": "You found the stairs and escaped the dungeon!",
+    "lost": "You ran out of health. Game over.",
+}
+
+
 def main():
     images = read_images()
-    game = start_game()
-    queued_move = None
-    moves = []
+    engine = GraphicsEngine()
+    game = start_game(graphics=engine)
     while game.status == "running":
-        draw(game, images, moves)
-        moves = clean_moves(game, moves)
+        cv2.imshow(GAME_TITLE, render(game, images))
+        engine.clean_moves()
         queued_move = handle_keyboard(game)
-        if not is_player_moving(moves) and queued_move:
+        if not engine.is_moving("player") and queued_move:
             move_player(game, queued_move)
 
     cv2.destroyAllWindows()
-    if game.status == "finished":
-        print("You found the stairs and escaped the dungeon!")
+    if game.status in MESSAGES:
+        print(MESSAGES[game.status])
 
 
 if __name__ == "__main__":

@@ -1,14 +1,19 @@
 """
 The Dungeon Explorer game logic: the data model and the rules.
 
-No drawing code lives here (that is main.py), so everything in this file can be tested
-without opening a window.
+No drawing code lives here. The game only *tells* a graphics object that something moves
+(observer pattern / dependency inversion), so everything in this file is tested without a window.
+
+Features (coins, keys, traps …) live in their own modules in `features/`. Each one registers
+its tile types and what happens when the player enters or bumps into a tile.
 """
 
+import importlib
+import pkgutil
 from collections.abc import Callable
-from typing import Literal
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # direction name -> change in (x, y); y grows downwards on screen
 DIRECTIONS: dict[str, tuple[int, int]] = {
@@ -39,15 +44,53 @@ class TileType(BaseModel):
     walkable: bool
 
 
-# The registry of all tile types. A new kind of tile = one new line here.
-TILES: dict[str, TileType] = {
-    tile.symbol: tile
-    for tile in [
-        TileType(symbol=".", image="floor", walkable=True),
-        TileType(symbol="#", image="wall", walkable=False),
-        TileType(symbol="x", image="stairs_down", walkable=True),
-    ]
-}
+# --- registries: features plug in here -------------------------------------------------
+
+TILES: dict[str, TileType] = {}
+# called after the player stepped onto a tile with this symbol
+ON_ENTER: dict[str, Callable[["DungeonGame", Position], None]] = {}
+# called when the player walks into a tile that is not walkable (e.g. a door)
+ON_BUMP: dict[str, Callable[["DungeonGame", Position], None]] = {}
+
+
+def register_tile(symbol: str, image: str, walkable: bool) -> None:
+    TILES[symbol] = TileType(symbol=symbol, image=image, walkable=walkable)
+
+
+def on_enter(symbol: str):
+    """Decorator: run this function when the player steps onto `symbol`."""
+
+    def decorator(func):
+        ON_ENTER[symbol] = func
+        return func
+
+    return decorator
+
+
+def on_bump(symbol: str):
+    """Decorator: run this function when the player walks into a non-walkable `symbol`."""
+
+    def decorator(func):
+        ON_BUMP[symbol] = func
+        return func
+
+    return decorator
+
+
+register_tile(".", "floor", walkable=True)
+register_tile("#", "wall", walkable=False)
+register_tile("x", "stairs_down", walkable=True)
+
+
+def load_features() -> None:
+    """Import every module in features/, so that each one registers itself."""
+    import features
+
+    for module in pkgutil.iter_modules(features.__path__):
+        importlib.import_module(f"features.{module.name}")
+
+
+# --- the data model ------------------------------------------------------------------
 
 
 class Level(BaseModel):
@@ -86,59 +129,101 @@ class Level(BaseModel):
     def is_walkable(self, pos: Position) -> bool:
         return self.inside(pos) and self.tile_at(pos).walkable
 
+    def set_tile(self, pos: Position, symbol: str) -> None:
+        """Change one tile, e.g. a collected coin becomes floor, a door opens."""
+        row = self.rows[pos.y]
+        self.rows[pos.y] = row[: pos.x] + symbol + row[pos.x + 1 :]
+
+    def find(self, symbol: str) -> list[Position]:
+        """All positions of a symbol, row by row."""
+        return [
+            Position(x=x, y=y) for y, row in enumerate(self.rows) for x, s in enumerate(row) if s == symbol
+        ]
+
 
 class Player(BaseModel):
-    """The hero. Health, coins and inventory are added with their user stories."""
+    """The hero."""
 
     pos: Position
+    health: int = 3
+    coins: int = 0
+    inventory: list[str] = []
 
 
-class Move(BaseModel):
-    """An animation of a tile sliding from one place to the next (used by main.py)."""
+class Graphics(Protocol):
+    """What the game needs from any graphics engine: be told that something moves."""
 
-    tile: str
-    from_x: int
-    from_y: int
-    speed_x: int
-    speed_y: int
-    progress: int = 0
-    complete: bool = False
-    finished: Callable | None = None
+    def create_move(self, tile: str, start: Position, direction: str) -> None: ...
+
+
+class NoGraphics:
+    """A graphics engine that ignores everything (default; used in tests)."""
+
+    def create_move(self, tile: str, start: Position, direction: str) -> None:
+        pass
 
 
 class DungeonGame(BaseModel):
     """Everything the game needs to know at one moment."""
 
-    status: Literal["running", "finished", "exited"] = "running"
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    status: Literal["running", "finished", "lost", "exited"] = "running"
     level: Level
     player: Player
-    moves: list[Move] = []
+    # not part of the game state: excluded when saving
+    graphics: Any = Field(default_factory=NoGraphics, exclude=True)
 
 
-LEVEL_1 = [
-    "##########",
-    "#........#",
-    "#.####...#",
-    "#....#...#",
-    "#.##.#.###",
-    "#..#.#...#",
-    "##.#.###.#",
-    "#..#.....#",
-    "#.##.###x#",
-    "##########",
-]
+# --- the rules ------------------------------------------------------------------------
+
+
+def damage(game: DungeonGame, amount: int = 1) -> None:
+    """US-14: lose health; at zero or less the game is lost."""
+    game.player.health -= amount
+    if game.player.health <= 0:
+        game.status = "lost"
+
+
+@on_enter("x")
+def reach_stairs(game: DungeonGame, pos: Position) -> None:
+    game.status = "finished"  # US-09: the stairs end the game
 
 
 def move_player(game: DungeonGame, direction: str) -> None:
     """Things that happen when the player tries to walk one tile."""
+    level = game.level
     target = game.player.pos.step(direction)
-    if not game.level.is_walkable(target):
-        return  # US-07: walls (and the map edge) stop the player
+    if not level.inside(target):
+        return
+    if not level.tile_at(target).walkable:
+        bump = ON_BUMP.get(level.tile_at(target).symbol)
+        if bump:
+            bump(game, target)  # e.g. a door may open
+        if not level.tile_at(target).walkable:
+            return  # US-07: walls stop the player
+    start = game.player.pos
     game.player.pos = target
-    if game.level.tile_at(target).symbol == "x":
-        game.status = "finished"  # US-09: the stairs end the game
+    game.graphics.create_move("player", start, direction)  # US-10: the graphics animate it
+    enter = ON_ENTER.get(level.tile_at(target).symbol)
+    if enter:
+        enter(game, target)
 
 
-def start_game() -> DungeonGame:
-    level = Level(name="Level 1", rows=LEVEL_1, start=Position(x=1, y=1))
-    return DungeonGame(level=level, player=Player(pos=level.start))
+# --- creating games -------------------------------------------------------------------
+
+
+def make_game(ascii_map: str, graphics: Graphics | None = None) -> DungeonGame:
+    """A game from an ASCII map; '@' marks the player's start (on floor). Handy for tests."""
+    load_features()
+    rows = [line.strip() for line in ascii_map.strip().splitlines()]
+    (start,) = [Position(x=x, y=y) for y, row in enumerate(rows) for x, s in enumerate(row) if s == "@"]
+    rows = [row.replace("@", ".") for row in rows]
+    level = Level(name="test", rows=rows, start=start)
+    return DungeonGame(level=level, player=Player(pos=start), graphics=graphics or NoGraphics())
+
+
+def start_game(graphics: Graphics | None = None) -> DungeonGame:
+    from levels import LEVEL_1
+
+    return make_game(LEVEL_1, graphics)

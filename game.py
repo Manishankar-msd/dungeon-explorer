@@ -77,6 +77,23 @@ def on_bump(symbol: str):
     return decorator
 
 
+# things that act on their own, once per tick (monsters, timers …)
+ON_TICK: list[Callable[["DungeonGame"], None]] = []
+# map symbol -> (monster kind, start direction); the symbol is replaced by floor when the game starts
+SPAWNS: dict[str, tuple[str, str]] = {}
+
+
+def every_tick(func):
+    """Decorator: run this function once per game tick."""
+    ON_TICK.append(func)
+    return func
+
+
+def register_monster(symbol: str, kind: str, direction: str = "right") -> None:
+    """A map symbol that places a monster. `kind` is also the name of its picture."""
+    SPAWNS[symbol] = (kind, direction)
+
+
 register_tile(".", "floor", walkable=True)
 register_tile("#", "wall", walkable=False)
 register_tile("x", "stairs_down", walkable=True)
@@ -150,6 +167,14 @@ class Player(BaseModel):
     inventory: list[str] = []
 
 
+class Monster(BaseModel):
+    """Something that moves by itself: a fireball, a skeleton …"""
+
+    kind: str
+    pos: Position
+    direction: str = "right"
+
+
 class Graphics(Protocol):
     """What the game needs from any graphics engine: be told that something moves."""
 
@@ -171,6 +196,7 @@ class DungeonGame(BaseModel):
     status: Literal["running", "finished", "lost", "exited"] = "running"
     level: Level
     player: Player
+    monsters: list[Monster] = []
     # not part of the game state: excluded when saving
     graphics: Any = Field(default_factory=NoGraphics, exclude=True)
 
@@ -183,6 +209,23 @@ def damage(game: DungeonGame, amount: int = 1) -> None:
     game.player.health -= amount
     if game.player.health <= 0:
         game.status = "lost"
+
+
+def monster_at(game: DungeonGame, pos: Position) -> Monster | None:
+    return next((m for m in game.monsters if m.pos == pos), None)
+
+
+def is_free(game: DungeonGame, pos: Position) -> bool:
+    """A monster may move here: a walkable tile with no other monster on it."""
+    return game.level.is_walkable(pos) and monster_at(game, pos) is None
+
+
+def tick(game: DungeonGame) -> None:
+    """One step of time: everything registered with @every_tick acts once."""
+    for action in ON_TICK:
+        if game.status != "running":
+            return
+        action(game)
 
 
 @on_enter("x")
@@ -219,8 +262,18 @@ def make_game(ascii_map: str, graphics: Graphics | None = None) -> DungeonGame:
     rows = [line.strip() for line in ascii_map.strip().splitlines()]
     (start,) = [Position(x=x, y=y) for y, row in enumerate(rows) for x, s in enumerate(row) if s == "@"]
     rows = [row.replace("@", ".") for row in rows]
+    monsters = []
+    for y, row in enumerate(rows):
+        for x, symbol in enumerate(row):
+            if symbol in SPAWNS:
+                kind, direction = SPAWNS[symbol]
+                monsters.append(Monster(kind=kind, pos=Position(x=x, y=y), direction=direction))
+    for symbol in SPAWNS:
+        rows = [row.replace(symbol, ".") for row in rows]
     level = Level(name="test", rows=rows, start=start)
-    return DungeonGame(level=level, player=Player(pos=start), graphics=graphics or NoGraphics())
+    return DungeonGame(
+        level=level, player=Player(pos=start), monsters=monsters, graphics=graphics or NoGraphics()
+    )
 
 
 def start_game(graphics: Graphics | None = None) -> DungeonGame:

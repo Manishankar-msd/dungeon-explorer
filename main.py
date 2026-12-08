@@ -3,12 +3,13 @@ graphics engine for 2D games: draws the game with OpenCV and reads the keyboard
 """
 
 import os
+import time
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from game import DIRECTIONS, TILES, Position, move_player, start_game
+from game import DIRECTIONS, TILES, Position, move_player, start_game, tick
 
 TILE_PATH = os.path.split(__file__)[0] + "/tiles"
 
@@ -31,6 +32,7 @@ HUD_X = 640  # the score area starts right of the dungeon
 TILE_SIZE = 64
 SLIDE_SPEED = 4  # pixels per frame while a tile slides (US-10)
 FRAME_MS = 15  # wait per frame -> about 60 frames per second
+TICK_SECONDS = 0.4  # monsters act every 0.4 s
 
 
 def read_image(filename: str) -> np.ndarray:
@@ -136,6 +138,10 @@ def render(game, images):
     if not moving:
         draw_tile(frame=frame, x=game.player.pos.x, y=game.player.pos.y, image=images["player"])
 
+    # draw the monsters where they are
+    for monster in game.monsters:
+        draw_tile(frame=frame, x=monster.pos.x, y=monster.pos.y, image=images[monster.kind])
+
     # draw everything that moves
     for m in getattr(engine, "moves", []):
         draw_move(frame=frame, move=m, images=images)
@@ -160,7 +166,11 @@ def main():
     images = read_images()
     engine = GraphicsEngine()
     game = start_game(graphics=engine)
+    next_tick = time.monotonic() + TICK_SECONDS
     while game.status == "running":
+        if time.monotonic() >= next_tick:
+            tick(game)  # monsters and other timed things act
+            next_tick += TICK_SECONDS
         cv2.imshow(GAME_TITLE, render(game, images))
         engine.clean_moves()
         queued_move = handle_keyboard(game)

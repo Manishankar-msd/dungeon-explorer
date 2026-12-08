@@ -195,3 +195,35 @@ def test_enter_handler_runs_after_the_step(monkeypatch):
     game = make_game("#@E#")
     move_player(game, "right")
     assert seen == [(2, 2)]
+
+
+# --- ticks and monsters (core for US-21 and later) -------------------------------------------------
+
+
+def test_spawn_symbol_becomes_a_monster_on_floor(monkeypatch):
+    monkeypatch.setitem(g.SPAWNS, "m", ("fireball", "left"))
+    game = make_game("#@.m#")
+    assert [(m.kind, m.pos.x, m.direction) for m in game.monsters] == [("fireball", 3, "left")]
+    assert game.level.rows[0] == "#...#"
+
+
+def test_tick_runs_every_registered_action(monkeypatch):
+    calls = []
+    monkeypatch.setattr(g, "ON_TICK", [lambda game: calls.append("a"), lambda game: calls.append("b")])
+    g.tick(make_game("@"))
+    assert calls == ["a", "b"]
+
+
+def test_tick_stops_when_the_game_is_over(monkeypatch):
+    calls = []
+    monkeypatch.setattr(g, "ON_TICK", [lambda game: damage(game, 3), lambda game: calls.append("late")])
+    g.tick(make_game("@"))
+    assert calls == []
+
+
+def test_is_free_checks_walls_and_other_monsters(monkeypatch):
+    monkeypatch.setitem(g.SPAWNS, "m", ("fireball", "left"))
+    game = make_game("#@.m#")
+    assert g.is_free(game, Position(x=2, y=0))
+    assert not g.is_free(game, Position(x=3, y=0))  # a monster is there
+    assert not g.is_free(game, Position(x=0, y=0))  # wall

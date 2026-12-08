@@ -26,7 +26,8 @@ MOVES = {
 #
 # constants measured in pixels
 #
-SCREEN_SIZE_X, SCREEN_SIZE_Y = 640, 640
+SCREEN_SIZE_X, SCREEN_SIZE_Y = 832, 640  # 10 tiles of dungeon + 3 tiles of score area
+HUD_X = 640  # the score area starts right of the dungeon
 TILE_SIZE = 64
 SLIDE_SPEED = 4  # pixels per frame while a tile slides (US-10)
 FRAME_MS = 15  # wait per frame -> about 60 frames per second
@@ -109,6 +110,17 @@ def draw_level(frame, level, images):
             draw_tile(frame=frame, x=x, y=y, image=images[TILES[symbol].image])
 
 
+def draw_hud(frame, game, images):
+    """US-13/US-14: score area right of the dungeon: hearts, coins, keys."""
+    player = game.player
+    for i in range(player.health):
+        draw_tile(frame, x=i, y=0, image=images["heart"], xbase=HUD_X)
+    for row, (name, count) in enumerate([("coin", player.coins), ("key", player.inventory.count("key"))], 1):
+        draw_tile(frame, x=0, y=row, image=images[name], xbase=HUD_X)
+        position = (HUD_X + TILE_SIZE + 10, row * TILE_SIZE + 42)
+        cv2.putText(frame, str(count), position, cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)
+
+
 def render(game, images):
     """Build one complete picture of the game (without showing it)."""
     engine = game.graphics
@@ -117,6 +129,7 @@ def render(game, images):
 
     # draw the dungeon first, so everything else appears on top of it
     draw_level(frame, game.level, images)
+    draw_hud(frame, game, images)
 
     # draw the player where it stands, unless it is sliding right now
     if not engine.is_moving("player"):

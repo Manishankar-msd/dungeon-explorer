@@ -112,12 +112,19 @@ def draw_level(frame, level, images):
             draw_tile(frame=frame, x=x, y=y, image=images[TILES[symbol].image])
 
 
+KEY_ITEMS = ("key", "blue_key", "red_key")  # inventory items shown in the score area
+
+
 def draw_hud(frame, game, images):
     """US-13/US-14: score area right of the dungeon: hearts, coins, keys."""
     player = game.player
     for i in range(player.health):
         draw_tile(frame, x=i, y=0, image=images["heart"], xbase=HUD_X)
-    for row, (name, count) in enumerate([("coin", player.coins), ("key", player.inventory.count("key"))], 1):
+    rows = [("coin", player.coins)]
+    for name in KEY_ITEMS:  # one row per key type the player holds
+        if name in player.inventory:
+            rows.append((name, player.inventory.count(name)))
+    for row, (name, count) in enumerate(rows, 1):
         draw_tile(frame, x=0, y=row, image=images[name], xbase=HUD_X)
         position = (HUD_X + TILE_SIZE + 10, row * TILE_SIZE + 42)
         cv2.putText(frame, str(count), position, cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)

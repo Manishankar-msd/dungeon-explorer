@@ -137,12 +137,31 @@ def reachable(level, passable_extra=""):
     return {level.rows[y][x] for x, y in seen}
 
 
-def test_level_1_is_solvable():
-    """The stairs sit behind a door, and a key can be reached without passing any door."""
+def test_level_1_locks_really_block():
+    """Without opening anything, neither the stairs nor the red key can be reached."""
     level = start_game().level
-    assert "x" not in reachable(level)  # the door really blocks the way
-    assert "k" in reachable(level)  # a key is reachable before any door
-    assert "x" in reachable(level, passable_extra="D")  # with the door opened, the stairs are reachable
+    assert "x" not in reachable(level)
+    assert "r" not in reachable(level)
+
+
+# the walkthrough: hidden room -> switch -> blue door + potion -> red key behind the gate -> red door -> stairs
+WALKTHROUGH = (
+    "down down down down down right left up up up up up "  # trigger opens the hidden wall: 2 coins, blue key
+    "right right right down down down down down down down "  # coin, trap, corridor, switch opens the gate
+    "left left left right right right "  # blue key opens the blue door, potion heals the trap damage
+    "up up up up right right down down up up "  # through the gate: red key
+    "right right up up up"  # red key opens the red door, stairs
+)
+
+
+def test_level_1_can_be_won():
+    game = start_game()  # no ticks here, so the fireball stays put
+    for direction in WALKTHROUGH.split():
+        move_player(game, direction)
+    assert game.status == "finished"
+    assert game.player.coins == 3
+    assert game.player.health == 3  # trap -1, potion +1
+    assert game.player.inventory == []  # both coloured keys used
 
 
 # --- US-10 observer: the game tells the graphics that something moves --------------------------------

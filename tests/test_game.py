@@ -121,18 +121,28 @@ def test_stepping_on_stairs_finishes_the_game():
     assert game.status == "finished"
 
 
-def test_stairs_can_be_reached_from_the_start():
-    """Level 1 must be solvable: search all walkable tiles from the start."""
-    level = start_game().level
+def reachable(level, passable_extra=""):
+    """All tiles the player can reach from the start; teleporters jump to their partner."""
     seen, todo = {(level.start.x, level.start.y)}, [level.start]
     while todo:
         pos = todo.pop()
-        for direction in DIRECTIONS:
-            nxt = pos.step(direction)
-            if level.is_walkable(nxt) and (nxt.x, nxt.y) not in seen:
+        steps = [pos.step(d) for d in DIRECTIONS]
+        if level.rows[pos.y][pos.x] == "t":
+            steps += level.find("t")
+        for nxt in steps:
+            ok = level.inside(nxt) and (level.is_walkable(nxt) or level.rows[nxt.y][nxt.x] in passable_extra)
+            if ok and (nxt.x, nxt.y) not in seen:
                 seen.add((nxt.x, nxt.y))
                 todo.append(nxt)
-    assert any(level.rows[y][x] == "x" for x, y in seen)
+    return {level.rows[y][x] for x, y in seen}
+
+
+def test_level_1_is_solvable():
+    """The stairs sit behind a door, and a key can be reached without passing any door."""
+    level = start_game().level
+    assert "x" not in reachable(level)  # the door really blocks the way
+    assert "k" in reachable(level)  # a key is reachable before any door
+    assert "x" in reachable(level, passable_extra="D")  # with the door opened, the stairs are reachable
 
 
 # --- US-10 observer: the game tells the graphics that something moves --------------------------------

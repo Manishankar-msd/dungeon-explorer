@@ -132,11 +132,12 @@ def render(game, images):
     draw_hud(frame, game, images)
 
     # draw the player where it stands, unless it is sliding right now
-    if not engine.is_moving("player"):
+    moving = isinstance(engine, GraphicsEngine) and engine.is_moving("player")
+    if not moving:
         draw_tile(frame=frame, x=game.player.pos.x, y=game.player.pos.y, image=images["player"])
 
     # draw everything that moves
-    for m in engine.moves:
+    for m in getattr(engine, "moves", []):
         draw_move(frame=frame, move=m, images=images)
     return frame
 
